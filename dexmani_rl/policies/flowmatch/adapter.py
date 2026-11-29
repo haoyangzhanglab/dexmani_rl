@@ -1,53 +1,87 @@
-"""Generic inference adapter for the repository's FlowMatch policy runtime."""
-
-from dataclasses import replace
-from math import isclose
+"""FlowMatch execution for RL training and evaluation."""
 
 import torch
 
-from ...core.contracts import PolicyOutput
-from ...core.specs import ActionSegment, ActionSpec
+from ...envs.action_transform import joint_limits, joint_targets
 
 
-class FlowMatchPolicyAdapter:
-    """Predict a batch of limit-clamped joint windows in radians."""
+def policy_dimensions(policy):
+    """Flattened widths of the RL state, full-horizon noise and execution window."""
+    joint_dim = policy.normalization_dims.get("joint_state")
+    if type(joint_dim) is not int or joint_dim <= 0:
+        raise ValueError("FlowMatch policy requires a positive joint_state dimension")
+    return (policy.n_obs_steps * (policy.obs_encoder.out_dim + joint_dim),
+            policy.horizon * policy.action_dim,
+            policy.n_action_steps * policy.action_dim)
 
-    def __init__(self, base, action_spec: ActionSpec | None = None) -> None:
-        self.base = base
-        policy = base.policy
-        dt = base.cfg.get("control_dt_s")
-        self._action_spec = action_spec or ActionSpec(
-            segments=(ActionSegment("joint", policy.action_dim, "joint_position", "rad"),),
-            horizon=policy.horizon,
-            execute_steps=policy.n_action_steps,
-            control_dt=dt,
-        )
-        if any((part.kind, part.unit) != ("joint_position", "rad") for part in self._action_spec.segments):
-            raise ValueError("FlowMatch outputs joint positions in radians")
-        if dt is not None:
-            if self._action_spec.control_dt is None:
-                self._action_spec = replace(self._action_spec, control_dt=dt)
-            elif not isclose(self._action_spec.control_dt, dt, rel_tol=1e-6):
-                raise ValueError("ActionSpec control period differs from checkpoint")
-        if self._action_spec.action_dim != policy.action_dim:
-            raise ValueError("ActionSpec dimension must match the FlowMatch policy action dimension")
-        if self._action_spec.horizon != policy.horizon:
-            raise ValueError("ActionSpec horizon must match the FlowMatch policy horizon")
-        if self._action_spec.execute_steps != policy.n_action_steps:
-            raise ValueError("ActionSpec execute_steps must match the FlowMatch execution window")
 
-    @property
-    def action_spec(self) -> ActionSpec:
-        return self._action_spec
+class FlowMatchAdapter:
+    """Encode observations and execute FlowMatch windows within robot joint limits."""
+
+    def __init__(self, policy, cfg, limits, decode_batch=64):
+        self.policy = policy
+        self.device = next(policy.parameters()).device
+        inference_steps = cfg['eval']['inference_steps']
+        if inference_steps is not None and (type(inference_steps) is not int or inference_steps <= 0):
+            raise ValueError("inference_steps must be a positive integer")
+        if type(decode_batch) is not int or decode_batch <= 0:
+            raise ValueError("decode_batch must be a positive integer")
+        self.inference_steps = inference_steps
+        self.decode_batch = decode_batch
+        self.normalizer = policy.normalizer['action']
+        self.limits = joint_limits(limits, policy.action_dim, self.device)
+        self.state_dim, self.noise_dim, self.action_dim = policy_dimensions(policy)
 
     @torch.no_grad()
-    def predict(self, observation, *, noise=None, generator=None, include_context: bool = False) -> PolicyOutput:
-        context, state = self.base.encode(observation)
+    def encode(self, observation):
+        context = self.policy.encode_observations(observation)
+        frames = context.unflatten(1, (self.policy.n_obs_steps, -1))
+        if frames.shape[2] < 2:
+            raise ValueError("FlowMatch context must contain spatial tokens and a joint-state token")
+        joint = observation["joint_state"]
+        if "joint_state" in self.policy.normalizer.fields:
+            joint = self.policy.normalizer["joint_state"].normalize(joint)
+        if joint.shape[1:] != (self.policy.n_obs_steps, self.policy.normalization_dims["joint_state"]):
+            raise ValueError("joint_state shape does not match the FlowMatch policy configuration")
+        state = torch.cat((frames[:, :, :-1].mean(2), joint), dim=-1).flatten(1)
+        return context, state
+
+    @torch.no_grad()
+    def decode(self, context, noise):
+        expected = self.policy.horizon * self.policy.action_dim
+        if noise.shape not in ((len(context), expected), (len(context), self.policy.horizon, self.policy.action_dim)):
+            raise ValueError(f"Expected full-horizon FlowMatch noise with {expected} values per sample, got {tuple(noise.shape)}")
+        chunks = []
+        for context_batch, noise_batch in zip(context.split(self.decode_batch), noise.split(self.decode_batch)):
+            initial_noise = noise_batch.reshape(-1, self.policy.horizon, self.policy.action_dim)
+            prediction = self.policy.decode_condition(context_batch, initial_noise, self.inference_steps)
+            chunks.append(prediction[:, :self.policy.n_action_steps])
+        return torch.cat(chunks, dim=0)
+
+    @torch.no_grad()
+    def decode_joint_targets(self, context, noise, residual=None):
+        """Requested and limit-clamped joint positions in radians, both [B, K, D]."""
+        window = self.decode(context, noise)
+        if residual is not None:
+            window = window + residual.reshape_as(window)
+        return joint_targets(window, self.normalizer, self.limits)
+
+    @torch.no_grad()
+    def physical_execution_window(self, normalized):
+        """Select future joint targets and measure clipping on the execution window."""
+        start = self.policy.n_obs_steps - 1
+        window = normalized[:, start:start + self.policy.n_action_steps]
+        physical, clipped = joint_targets(window, self.normalizer, self.limits)
+        return clipped, (physical != clipped).float().mean()
+
+    def bounded_physical(self, window):
+        return joint_targets(window, self.normalizer, self.limits)[1]
+
+    @torch.no_grad()
+    def predict(self, observation, *, noise=None, generator=None):
+        """Sample BC joint targets in radians, shaped [batch, execution steps, joints]."""
+        context = self.policy.encode_observations(observation)
         if noise is None:
-            noise = torch.randn(
-                (len(context), self.base.noise_dim), device=self.base.device,
-                dtype=context.dtype, generator=generator,
-            )
-        window = self.base.action_decoder.decode(context, noise)
-        auxiliary = {"context": context} if include_context else {}
-        return PolicyOutput(action=self.base.bounded_physical(window), features=state, auxiliary=auxiliary)
+            noise = torch.randn(len(context), self.noise_dim, device=context.device,
+                                dtype=context.dtype, generator=generator)
+        return self.bounded_physical(self.decode(context, noise))

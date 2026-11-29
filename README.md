@@ -11,18 +11,17 @@ DexMani RL 在 dexmani_sim 的 xArm7 + XHand 仿真中研究灵巧手 FlowMatch 
 - [RoboFFT: Finetuning Generative Robot Policy via Online Reinforcement Learning with Forward Process](https://student-of-holmes.github.io/RoboFFT/)
 - [BORA: Bridging Offline Reinforcement Learning and Online Residual Adaptation for Real-World Dexterous VLA Models](https://chenzhongxi-sjtu.github.io/BORA/bora_results.html)
 
+本地实验采用 DSRL-NA、基于视觉特征的 RFS-PPO、RoboFFT-F 和 BORA v2 双残差自主仿真。BORA 的完整动作窗口按论文式（1）使用相邻控制帧估值。[BORA 论文对时间轴的说明](https://arxiv.org/html/2605.30226v3#S3.SS1)
+
 ## 项目架构
 
 | 位置 | 职责 |
 | --- | --- |
-| [configs/methods/](configs/methods/) | 四种方法的默认实验配方 |
-| [dexmani_rl/methods/](dexmani_rl/methods/) | 各方法的算法、训练、评估与专属数据。DSRL 管理转移回放，BORA 管理示教与在线采集 |
-| [dexmani_rl/policies/flowmatch/](dexmani_rl/policies/flowmatch/) | FlowMatch 模型、BC 加载、RL 运行时与推理适配器 |
-| [dexmani_rl/core/](dexmani_rl/core/) | 模型无关的 ActionSpec、PolicyAdapter 和 EnvAdapter 契约 |
-| [dexmani_rl/envs/](dexmani_rl/envs/) | 环境接口适配和物理动作转换 |
-| [dexmani_rl/evaluation/](dexmani_rl/evaluation/) | 配对评估统计 |
-
-架构边界、扩展规则和验证方式见 [docs/architecture.md](docs/architecture.md)。
+| [dexmani_rl/configs/algorithms/](dexmani_rl/configs/algorithms/) | 四种方法的默认实验配方 |
+| [dexmani_rl/algorithms/](dexmani_rl/algorithms/) | 各方法的算法、训练、评估与专属数据。DSRL 管理转移回放，BORA 管理示教与在线采集 |
+| [dexmani_rl/policies/flowmatch/](dexmani_rl/policies/flowmatch/) | FlowMatch 模型、BC 权重加载，以及训练和推理共用的动作适配器 |
+| [dexmani_rl/envs/](dexmani_rl/envs/) | 仿真采样、观测历史和物理动作转换 |
+| [dexmani_rl/evaluation/](dexmani_rl/evaluation/) | 按 seed 配对的 rollout 和统计 |
 
 ## 安装
 
@@ -43,17 +42,19 @@ conda activate policy
 BC=/path/to/bc.pt
 ALG=rfs
 
-# 使用对应的默认配方训练
-python -m dexmani_rl.methods.${ALG}.train --checkpoint "$BC" --output "runs/$ALG"
+# 按配方预算训练，保存 last.pt 和 resume.pt
+python -m dexmani_rl.algorithms.${ALG}.train --checkpoint "$BC" --output "runs/$ALG"
 
-# 从训练快照恢复
-python -m dexmani_rl.methods.${ALG}.train --resume "runs/$ALG/resume.pt" --output "runs/${ALG}_resumed"
+# 从中断处的训练快照继续剩余预算
+python -m dexmani_rl.algorithms.${ALG}.train --resume "runs/$ALG/resume.pt" --output "runs/${ALG}_resumed"
 
 # 跨方法比较统一使用 last.pt，并跑完同一组 100 个测试 seed
-python -m dexmani_rl.methods.${ALG}.evaluate --rl-checkpoint "runs/$ALG/last.pt" --episodes 100 --output "runs/${ALG}_eval.json"
+python -m dexmani_rl.algorithms.${ALG}.evaluate --rl-checkpoint "runs/$ALG/last.pt" --episodes 100 --output "runs/${ALG}_eval.json"
 
 # 单独评估原始 BC 权重
-python -m dexmani_rl.methods.${ALG}.evaluate --checkpoint "$BC" --episodes 100 --output "runs/bc_eval.json"
+python -m dexmani_rl.algorithms.${ALG}.evaluate --checkpoint "$BC" --episodes 100 --output "runs/bc_eval.json"
 ~~~
 
-BORA 默认读取任务的成功示教，可用 `--demonstrations` 参数指定含 episode_*.h5 的目录。
+BORA 默认读取任务的成功示教，可用 `--demonstrations` 指定含 `episode_*.h5` 的目录。在线阶段由策略自主运行仿真，逐帧记录实际执行的关节目标。历史示教中的接管和恢复标记仍参与奖励计算。
+
+自定义训练参数时，复制对应算法的完整 YAML，通过 `--config` 传入。比较样本效率时分别报告实际控制帧数、动作块数和梯度更新数，BORA 另列离线示教量。

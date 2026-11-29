@@ -23,8 +23,9 @@ def load_flowmatch_policy(path, device, weights=None):
     if state is None:
         raise ValueError(f'Requested {weights} BC weights are absent')
 
-    # These BC settings control training-time sampling, not frozen inference.
-    args = {k: v for k, v in cfg['agent'].items() if k not in ('_target_', 'time_shift_alpha', 'fps_random_config')}
+    # BC repeats actions and samples flow times and point patches during training.
+    training_options = {'action_repeat', 'time_sample_mode', 'time_shift_alpha', 'fps_random_config'}
+    args = {k: v for k, v in cfg['agent'].items() if k != '_target_' and k not in training_options}
     policy = FlowMatch(**args)
     policy.configure_normalizer(cfg['normalization_dims'], normalization_feature_shapes(
         cfg['normalization_dims'], cfg['normalization'], required_identity_fields=policy.required_identity_fields))

@@ -22,12 +22,15 @@ def compare(baseline, steered):
 
 
 def evaluation_report(results, seeds):
-    steered = results.get('steered', [])
-    complete = [row['seed'] for row in results['baseline']] == list(seeds)
-    result = dict(results, steered=steered, test_seeds=list(seeds), evaluation_complete=complete)
-    if not complete:
-        result['comparison'] = {'episodes': len(steered), 'requested_episodes': len(seeds),
-                                'evaluation_complete': False}
-        return result
-    result['comparison'] = compare(results['baseline'], steered) if 'steered' in results else {'episodes': 0}
-    return result
+    seeds = list(seeds)
+    summary = {}
+    for name, rows in results.items():
+        if [row['seed'] for row in rows] != seeds:
+            raise ValueError(f'{name} results do not match the requested test seeds')
+        successes = sum(bool(row['success']) for row in rows)
+        summary[name] = dict(episodes=len(rows), successes=successes,
+                             success_rate=successes / len(rows) if rows else None)
+    report = dict(results, test_seeds=seeds, summary=summary)
+    if 'steered' in results:
+        report['comparison'] = compare(results['baseline'], results['steered'])
+    return report

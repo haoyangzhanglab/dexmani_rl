@@ -123,9 +123,3 @@ class FlowMatch(nn.Module):
             condition, (len(condition), self.horizon, self.action_dim),
             inference_steps=inference_steps, initial_noise=initial_noise, generator=generator)
         return prediction[:, self.n_obs_steps - 1:]
-
-    @torch.no_grad()
-    def predict_action(self, obs_dict, inference_steps=None, *, generator=None, initial_noise=None):
-        prediction = self.decode_condition(
-            self.encode_observations(obs_dict), initial_noise, inference_steps, generator)
-        return {'future_actions': self.normalizer['action'].unnormalize(prediction)}

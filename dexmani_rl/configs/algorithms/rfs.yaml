@@ -1,0 +1,16 @@
+# Simulation PPO on frozen FlowMatch observation features and joint history.
+seed: 42
+hidden_dims: [256, 128, 64]
+actor_lr: 0.0003
+value_lr: 0.001
+rollout_steps: 2048
+batch_size: 1024
+update_epochs: 10
+gamma: 0.99
+gae_lambda: 0.95
+clip_coef: 0.2
+value_coef: 0.5
+entropy_coef: 0.0
+max_grad_norm: 1.0
+residual_scale: 0.1
+total_steps: 200000

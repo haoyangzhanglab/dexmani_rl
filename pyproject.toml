@@ -12,4 +12,4 @@ lora = ["peft"]
 include = ["dexmani_rl*"]
 namespaces = false
 [tool.setuptools.package-data]
-dexmani_rl = ["recipes/*.yaml"]
+dexmani_rl = ["configs/algorithms/*.yaml"]

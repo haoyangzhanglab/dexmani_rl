@@ -1,6 +1,5 @@
 import json
 import random
-import time
 from collections import deque
 from contextlib import contextmanager
 
@@ -57,20 +56,20 @@ def make_flowmatch_env(policy, cfg):
 def seed_split(task):
     from dexmani_sim import DATA_DIR
     seeds = [int(s) for s in (DATA_DIR / 'eval_seeds' / f'{task}.txt').read_text().split()]
-    if len(seeds) < 120 or len(seeds) != len(set(seeds)):
-        raise ValueError('Need at least 120 distinct evaluation seeds')
+    if len(seeds) < 100 or len(seeds) != len(set(seeds)):
+        raise ValueError('Need at least 100 distinct evaluation seeds')
     seeds.sort()
     random.Random(1024).shuffle(seeds)
-    return seeds[:100], seeds[-20:], set(seeds)
+    return seeds[:100], set(seeds)
 
 
-def training_episodes(policy, cfg, rng, excluded, deadline, log):
+def training_episodes(policy, cfg, rng, excluded, log):
     from dexmani_sim import EpisodeRejected
 
-    while time.monotonic() < deadline:
+    while True:
         with make_flowmatch_env(policy, cfg) as env:
             attempts = 0
-            while attempts < 25 and time.monotonic() < deadline:
+            while attempts < 25:
                 seed = int(rng.integers(2**32))
                 if seed in excluded:
                     continue

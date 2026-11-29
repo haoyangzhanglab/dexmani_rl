@@ -1,6 +1,6 @@
 # DexMani RL 研究指南
 
-本仓库研究灵巧手 FlowMatch 策略的后训练。默认用中文说明，技术术语和标识符沿用原名。环境与运行命令见 README.md，实验配方见 configs/methods/。
+本仓库研究灵巧手 FlowMatch 策略的后训练。默认用中文说明，技术术语和标识符沿用原名。环境与运行命令见 README.md，实验配方见 dexmani_rl/configs/algorithms/。
 
 ## 论文研究与实验证据
 
@@ -12,21 +12,19 @@
 ## 代码风格与接口
 
 - 让读者从训练入口就能跟清采样、奖励计算和参数更新。优先用直接的函数调用，关键变量沿用论文符号或领域名称，容易混淆的张量注明形状、单位或时间轴。
-- 算法特有的逻辑放在算法旁边。共享逻辑按职责放入 core、policies、envs 或 data 等对应层，不再把 common 当作默认收纳目录。注释解释公式约定和实现取舍。
+- 算法特有的逻辑放在算法旁边。共享逻辑按职责放入 policies、envs 或 data 等对应层，不再把 common 当作默认收纳目录。注释解释公式约定和实现取舍。
 - 改接口时同步调用方、配置和运行示例。选择能暴露本次改动错误的最短验证，例如改恢复逻辑就实际续训一步。
 - README.md 只保留项目简介、后训练策略的论文名称与项目主页、架构概览和常用命令。内部接口、数据结构和异常处理等工程细节留在对应代码中。
 
 ## 架构边界
 
-- dexmani_rl/core/ 只定义模型无关的数据规格和 Protocol，不导入具体策略、算法、仿真器或数据集实现。
-- Policy 不依赖 Trainer，Algorithm 不依赖具体 Policy。Method 显式组合 Policy、Algorithm、Representation 和 Environment。新增论文的专属更新规则放在自己的方法中。删除后端后，独立策略必须仍能导入、运行和测试。
-- 新策略在 policies/<backend>/ 实现自己的 Adapter；新论文方法在 methods/<method>/ 管理自己的配置、训练入口和阶段逻辑。共享代码不得反向导入方法包。
+- Policy 不依赖训练器。各算法的训练和评估入口显式组合策略、更新规则和环境，论文专属的计算放在对应算法目录。
+- 新策略在 policies/<backend>/ 实现自己的适配器。算法实现放在 algorithms/<algorithm>/，默认实验配方放在 dexmani_rl/configs/algorithms/。共享代码不得反向导入算法包。
 - 不新增全局策略注册表、通用 BaseTrainer 或通用 BaseRLAgent。
-- 动作维度、动作分段和时间窗口从 ActionSpec 或 checkpoint 配置取得，不在训练器中硬编码机器人自由度。
-- 可选模型后端必须延迟导入其专属依赖。移除一个策略时，不应导致其他策略或 core 无法导入。
+- 动作维度、动作分段和时间窗口从 checkpoint 配置取得，不在训练器中硬编码机器人自由度。
+- 可选模型后端必须延迟导入其专属依赖。移除一个策略时，其他策略仍可独立导入。
 - 现有方法显式使用 FlowMatch 后端。每个方法拥有自己的训练和评估入口，方法之间禁止相互导入。
 - Temporal Action Codec 与 History-conditioned Motion Prior 是不同概念；在各自有真实实现时分别定义接口，不要合并成万能 Latent 模块。
-- 架构约定和验证方式见 docs/architecture.md。
 
 ## 抽象与校验的边界
 
